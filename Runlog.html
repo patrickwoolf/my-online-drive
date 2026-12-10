@@ -263,21 +263,66 @@ function analyze(a){
 }
 function prep(a){a._m=analyze(a);return a}
 
+// ---------- 雲端清單 ----------
+let cloudFiles=[];
+try{cloudFiles=JSON.parse(localStorage.getItem('runlog.cloud.v1')||'[]')}catch(e){cloudFiles=[]}
+
+// 檔名格式:YYYYMMDDHHmm_名稱.gpx(時間為 UTC)
+function parseStamp(n){
+  const m=n.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})_(.*)\.gpx$/i);
+  return m?{date:Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5]),name:m[6]}
+          :{date:0,name:n.replace(/\.gpx$/i,'')};
+}
+async function refreshCloud(silent){
+  if(!tokEl.value.trim())return;
+  try{
+    const res=await fetch(ghUrl(GPX_DIR)+'?t='+Date.now(),{headers:ghH()});
+    if(res.status===404){cloudFiles=[]}
+    else{
+      const files=await res.json();
+      if(!Array.isArray(files))throw new Error(files.message||'讀取失敗');
+      cloudFiles=files.filter(f=>/\.gpx$/i.test(f.name)).map(f=>({name:f.name,path:f.path}));
+    }
+    localStorage.setItem('runlog.cloud.v1',JSON.stringify(cloudFiles));
+    renderList();
+    if(!silent)toast('雲端清單已更新('+cloudFiles.length+' 筆)');
+  }catch(err){if(!silent)toast('雲端清單更新失敗:'+err.message)}
+}
+
 function renderList(){
   const el=$('list');
-  if(!acts.length){el.innerHTML='<div class="empty">還沒有活動<br>按「開始跑步」錄製,<br>或匯入 GPX / 載入範例</div>';return}
+  const items=acts.map(a=>({a,date:a.date}));
+  cloudFiles.forEach(f=>{
+    if(!acts.some(a=>a.cloudPath===f.path))items.push({f,...parseStamp(f.name)});
+  });
+  if(!items.length){el.innerHTML='<div class="empty">還沒有活動<br>按「開始跑步」錄製,<br>或匯入 GPX / 載入範例</div>';return}
   el.innerHTML='';
-  [...acts].sort((a,b)=>b.date-a.date).forEach(a=>{
-    const m=analyze(a);
+  items.sort((x,y)=>y.date-x.date).forEach(it=>{
     const d=document.createElement('div');
-    d.className='item'+(cur&&cur.id===a.id?' active':'');
-    d.innerHTML=`<button class="del" title="刪除">✕</button><h4></h4>
-      <small>${new Date(a.date).toLocaleString('zh-TW',{dateStyle:'medium',timeStyle:'short'})}</small>
-      <div class="nums"><span><b>${(m.dist/1000).toFixed(2)}</b> km</span><span>${fmtT(m.dur)}</span><span>${fmtPace(m.dur/(m.dist/1000))}/km</span></div>`;
-    d.querySelector('h4').textContent=a.name;
-    d.onclick=()=>select(a.id);
-    d.querySelector('.del').onclick=e=>{e.stopPropagation();if(confirm('刪除「'+a.name+'」?')){
-      acts=acts.filter(x=>x.id!==a.id);save();if(cur&&cur.id===a.id){cur=null;clearRoute()}renderList()}};
+    const dateStr=it.date?new Date(it.date).toLocaleString('zh-TW',{dateStyle:'medium',timeStyle:'short'}):'';
+    if(it.a){
+      const a=it.a,m=analyze(a),synced=!!a.cloudPath;
+      d.className='item'+(cur&&cur.id===a.id?' active':'');
+      d.innerHTML=`<button class="del" title="${synced?'移除本機(保留雲端)':'刪除'}">✕</button><h4></h4>
+        <small>${dateStr} · ${synced?'☁ 已同步':'📱 僅本機'}</small>
+        <div class="nums"><span><b>${(m.dist/1000).toFixed(2)}</b> km</span><span>${fmtT(m.dur)}</span><span>${fmtPace(m.dur/(m.dist/1000))}/km</span></div>`;
+      d.querySelector('h4').textContent=a.name;
+      d.onclick=()=>select(a.id);
+      d.querySelector('.del').onclick=e=>{
+        e.stopPropagation();
+        const msg=synced?'移除本機的「'+a.name+'」?\n(雲端檔案會保留,之後可再下載)':'刪除「'+a.name+'」?\n(僅存在本機,刪除後無法復原)';
+        if(!confirm(msg))return;
+        acts=acts.filter(x=>x.id!==a.id);save();
+        if(cur&&cur.id===a.id){cur=null;clearRoute()}
+        renderList();
+      };
+    }else{
+      const f=it.f;
+      d.className='item';d.style.opacity='.75';
+      d.innerHTML=`<h4></h4><small>${dateStr} · ☁ 僅雲端(點擊下載)</small>`;
+      d.querySelector('h4').textContent=it.name;
+      d.onclick=()=>loadCloud(f);
+    }
     el.appendChild(d);
   });
 }
@@ -825,7 +870,7 @@ async function uploadGPX(a){
     const content=btoa(unescape(encodeURIComponent(toGPX(a))));
     const res=await fetch(ghUrl(path),{method:'PUT',headers:ghH(),
       body:JSON.stringify({message:'RunLog: '+safe,content,sha})});
-    if(res.ok){a.cloudPath=path;save();toast('已上傳:'+path)}
+    if(res.ok){a.cloudPath=path;save();renderList();refreshCloud(true);toast('已上傳:'+path)}
     else{const e=await res.json();toast('上傳失敗:'+(e.message||res.status))}
   }catch(err){toast('網路錯誤:'+err.message)}
 }
@@ -839,7 +884,7 @@ async function uploadRawGPX(a,txt){
   if(chk.ok)sha=(await chk.json()).sha;
   const res=await fetch(ghUrl(path),{method:'PUT',headers:ghH(),
     body:JSON.stringify({message:'RunLog: '+safe,content:btoa(unescape(encodeURIComponent(txt))),sha})});
-  if(res.ok){a.cloudPath=path;save();toast('已上傳原檔:'+path)}
+  if(res.ok){a.cloudPath=path;save();renderList();refreshCloud(true);toast('已上傳:'+path)}
   else{const e=await res.json();toast('上傳失敗:'+(e.message||res.status))}
 }
 
@@ -887,11 +932,14 @@ async function loadCloud(f){
 }
 
 $('btnUp').onclick=()=>uploadGPX(cur);
-$('btnCloud').onclick=openCloud;
+$('btnCloud').onclick=()=>{
+  if(!tokEl.value.trim())return toast('請先輸入 GitHub Token');
+  refreshCloud(false);
+};
 $('cloudClose').onclick=()=>$('cloudModal').classList.remove('show');
 
 // ---------- 啟動 ----------
-renderList();drawChart();drawPreview();
+renderList();drawChart();drawPreview();refreshCloud(true);
 if(acts.length){
   const latest=[...acts].sort((a,b)=>b.date-a.date)[0];select(latest.id);
 }else{
