@@ -149,6 +149,11 @@ main{display:grid;grid-template-rows:1fr auto;min-height:0;min-width:0}
           <label><input type="checkbox" id="follow" checked> 播放時跟隨視角</label>
           <div id="terrainStat">地圖:載入中…</div>
           <div id="diag">線條診斷:-</div>
+          <div class="bar" style="align-self:flex-start">
+            <button id="mWalk" class="on">🚶 步行</button>
+            <button id="mCar">🚗 開車</button>
+            <button id="mBike">🚴 單車</button>
+          </div>
           <div id="destInfo" style="color:#fbbf24">目的地:未設定(長按地圖設定)</div>
         </div>
       </div>
@@ -1077,6 +1082,22 @@ function locateMe(initial){
 
 // ---------- 路線規劃 ----------
 let planGeo=null;
+const MODES={
+  walk:{path:'routed-foot',prof:'foot',label:'步行'},
+  car:{path:'routed-car',prof:'driving',label:'開車'},
+  bike:{path:'routed-bike',prof:'bike',label:'單車'}
+};
+let navMode=localStorage.getItem('runlog.mode')||'walk';
+function setMode(m){
+  navMode=m;localStorage.setItem('runlog.mode',m);
+  ['Walk','Car','Bike'].forEach(k=>$('m'+k).classList.toggle('on',k.toLowerCase()===m));
+  if(destPt)planRoute();
+}
+$('mWalk').onclick=()=>setMode('walk');
+$('mCar').onclick=()=>setMode('car');
+$('mBike').onclick=()=>setMode('bike');
+setMode(navMode);
+
 async function planRoute(){
   if(!destPt||!map)return;
   let from=null;
@@ -1085,7 +1106,8 @@ async function planRoute(){
   if(!from){planInfo='';updateDestInfo();return toast('需要先取得目前位置才能規劃路線')}
   planInfo=' · 規劃中…';updateDestInfo();
   try{
-    const url=`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${from.lon},${from.lat};${destPt.lon},${destPt.lat}?overview=full&geometries=geojson`;
+    const M=MODES[navMode];
+    const url=`https://routing.openstreetmap.de/${M.path}/route/v1/${M.prof}/${from.lon},${from.lat};${destPt.lon},${destPt.lat}?overview=full&geometries=geojson`;
     const res=await fetch(url);
     const j=await res.json();
     if(!j.routes||!j.routes.length)throw new Error(j.message||j.code||'找不到路線');
@@ -1093,7 +1115,7 @@ async function planRoute(){
     planGeo=r.geometry;
     setSrc('plan',{type:'FeatureCollection',features:[{type:'Feature',properties:{},geometry:planGeo}]});
     const min=Math.round(r.duration/60);
-    planInfo=' · 路線 '+fmtDist(r.distance)+'(步行約 '+(min>=60?Math.floor(min/60)+' 小時 ':'')+(min%60)+' 分)';
+    planInfo=' · 路線 '+fmtDist(r.distance)+'('+M.label+'約 '+(min>=60?Math.floor(min/60)+' 小時 ':'')+(min%60)+' 分)';
     updateDestInfo();
     const b=new maplibregl.LngLatBounds();
     planGeo.coordinates.forEach(c=>b.extend(c));
