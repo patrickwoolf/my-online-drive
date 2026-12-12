@@ -7,8 +7,8 @@
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{--bg:#121316;--panel:#1c1e23;--panel2:#262930;--text:#f2f3f5;--mute:#9aa0aa;--accent:#fc4c02;--line:#33363e}
-body{font-family:-apple-system,"Segoe UI","Noto Sans TC",sans-serif;background:var(--bg);color:var(--text);height:100vh;overflow:hidden}
-#app{display:grid;grid-template-columns:320px 1fr;height:100vh}
+body{font-family:-apple-system,"Segoe UI","Noto Sans TC",sans-serif;background:var(--bg);color:var(--text);height:100vh;height:100dvh;overflow:hidden}
+#app{display:grid;grid-template-columns:320px 1fr;height:100vh;height:100dvh}
 aside{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 .brand{padding:16px 18px;font-weight:800;font-size:20px;letter-spacing:.5px}
 .brand span{color:var(--accent)}
@@ -106,6 +106,7 @@ main{display:grid;grid-template-rows:1fr auto;min-height:0;min-width:0}
   aside{border-right:none;border-bottom:1px solid var(--line)}
   .stats{grid-template-columns:repeat(3,1fr)}
   #chartbox{height:80px}
+  #bottom{max-height:45dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
 }
 </style>
 </head>
