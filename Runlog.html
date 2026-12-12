@@ -108,6 +108,9 @@ main{display:grid;grid-template-rows:1fr auto;min-height:0;min-width:0}
   #chartbox{height:80px}
   #bottom{max-height:45dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
 }
+.maplibregl-ctrl-geocoder{font-size:14px;min-width:200px;max-width:70vw}
+#mapwrap.fs .maplibregl-ctrl-top-right{display:none}
+.rec{top:56px}
 </style>
 </head>
 <body>
@@ -390,12 +393,20 @@ function updateDiag(){
 }
 
 function loadMapLib(){
-  const l=document.createElement('link');l.rel='stylesheet';l.href='https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css';document.head.appendChild(l);
-  const s=document.createElement('script');s.src='https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js';
-  s.onload=initMap;
+  const l=document.createElement('link');l.rel='stylesheet';l.href='https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css';document.head.appendChild(l);
+  const g=document.createElement('link');g.rel='stylesheet';g.href='https://unpkg.com/@maplibre/maplibre-gl-geocoder@1/dist/maplibre-gl-geocoder.css';document.head.appendChild(g);
+  const s=document.createElement('script');s.src='https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.js';
+  s.onload=()=>{
+    const s2=document.createElement('script');
+    s2.src='https://unpkg.com/@maplibre/maplibre-gl-geocoder@1/dist/maplibre-gl-geocoder.js';
+    s2.onload=initMap;
+    s2.onerror=initMap; // 搜尋外掛失敗也要讓地圖能用
+    document.head.appendChild(s2);
+  };
   s.onerror=()=>{tstat.textContent='地圖:套件載入失敗(只能看預覽)';tstat.className='bad';$('pvtxt').textContent='無法載入地圖套件,僅顯示路線預覽';$('pvmsg').querySelector('i').style.display='none'};
   document.head.appendChild(s);
 }
+
 
 const ov=$('ov'),octx=ov.getContext('2d');
 
@@ -448,6 +459,37 @@ function initMap(){
     locateMe(true);
   });
   setTimeout(()=>{if(mapReady)hidePreview()},20000);
+
+  if(window.MaplibreGeocoder){
+  const geocoderApi={
+    forwardGeocode:async cfg=>{
+      const feats=[];
+      try{
+        const url=`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(cfg.query)}&format=geojson&polygon_geojson=0&addressdetails=1&limit=6&accept-language=zh-TW`;
+        const j=await (await fetch(url)).json();
+        for(const f of j.features){
+          const b=f.bbox;
+          feats.push({
+            type:'Feature',
+            geometry:{type:'Point',coordinates:[(b[0]+b[2])/2,(b[1]+b[3])/2]},
+            place_name:f.properties.display_name,
+            properties:f.properties,
+            text:f.properties.display_name,
+            place_type:['place'],
+            center:[(b[0]+b[2])/2,(b[1]+b[3])/2]
+          });
+        }
+      }catch(e){console.error('搜尋失敗',e)}
+      return {features:feats};
+    }
+  };
+  const gc=new MaplibreGeocoder(geocoderApi,{maplibregl,placeholder:'搜尋目的地',marker:false,showResultMarkers:false,limit:6});
+  map.addControl(gc,'top-right');
+  gc.on('result',e=>{
+    const [lon,lat]=e.result.center;
+    setDest(lon,lat);
+  });
+}
 }
 
 function addExtra(){
