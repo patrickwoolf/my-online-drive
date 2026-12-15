@@ -645,6 +645,42 @@
         document.addEventListener('click', () => {
             document.getElementById('exportDropdown')?.classList.add('hidden');
         });
+
+        // 匯出用:把 HTML 內所有 GitHub 圖片用 Token 抓下來,轉成 Base64 內嵌
+        async function inlineImagesForExport(html) {
+            const container = document.createElement('div');
+            container.innerHTML = html;
+            const token = document.getElementById('ghToken').value;
+        
+            const blobToDataURL = (blob) => new Promise((resolve, reject) => {
+                const r = new FileReader();
+                r.onload = () => resolve(r.result);
+                r.onerror = reject;
+                r.readAsDataURL(blob);
+            });
+        
+            await Promise.all(Array.from(container.querySelectorAll('img')).map(async (img) => {
+                const src = img.getAttribute('src') || '';
+                const m = src.match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/([^?]+)/);
+                if (!m) return;
+                const [, owner, repo, branch, rawPath] = m;
+                const path = decodeURIComponent(rawPath).split('/').map(encodeURIComponent).join('/');
+        
+                try {
+                    const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${path}?ref=${branch}`, {
+                        headers: { 'Authorization': `token ${token}`, 'Accept': 'application/vnd.github.v3.raw' }
+                    });
+                    if (!res.ok) { console.warn('匯出圖片載入失敗', res.status, src); return; }
+                    const blob = await res.blob();
+                    img.setAttribute('src', await blobToDataURL(blob));
+                } catch (e) {
+                    console.error('匯出圖片錯誤', src, e);
+                }
+            }));
+        
+            return container.innerHTML;
+        }
+
                                 
         // 核心匯出分配器 (全面修正字串跳脫語法錯誤，保證不影響初始載入)
         async function exportFile(type) {
@@ -677,20 +713,36 @@
                 @media print { .export-tip { display: none !important; } }
             `;
         
-            document.getElementById('exportDropdown').classList.add('hidden');
-        
-            updateStatus('syncing', '正在開啟 PDF 列印視窗...');
-            const printWindow = window.open('', '_blank');
-            if (!printWindow) {
-                alert("新分頁被瀏覽器彈出式視窗攔截了！請允許此網站開啟彈出式視窗.");
-                return;
-            }
-            printWindow.document.write(`
-                <!DOCTYPE html><html><head><meta charset="UTF-8"><title>${baseName}</title><style>${commonStyles}</style></head>
-                <body>${editorContent}<script>window.onload = function() { setTimeout(function() { window.print(); }, 300); };<\/script></body></html>
-            `);
-            printWindow.document.close();
-            updateStatus('saved', '已開啟列印視窗');
+                document.getElementById('exportDropdown').classList.add('hidden');
+
+                updateStatus('syncing', '正在準備圖片...');
+            
+                // 先開視窗(必須在使用者點擊的同步流程中開啟,避免被瀏覽器攔截)
+                const printWindow = window.open('', '_blank');
+                if (!printWindow) {
+                    alert("新分頁被瀏覽器彈出式視窗攔截了!請允許此網站開啟彈出式視窗.");
+                    return;
+                }
+                printWindow.document.write('<p style="font-family:Arial;padding:40px;">正在準備 PDF,請稍候...</p>');
+            
+                // 用 Token 抓圖並轉成 Base64
+                const exportHTML = await inlineImagesForExport(editorContent);
+            
+                printWindow.document.open();
+                printWindow.document.write(`
+                    <!DOCTYPE html><html><head><meta charset="UTF-8"><title>${baseName}</title><style>${commonStyles}</style></head>
+                    <body>${exportHTML}<script>
+                        window.onload = function() {
+                            var imgs = Array.from(document.images);
+                            Promise.all(imgs.map(function(i){
+                                return i.complete ? Promise.resolve() : new Promise(function(r){ i.onload = i.onerror = r; });
+                            })).then(function(){ setTimeout(function(){ window.print(); }, 300); });
+                        };
+                    <\/script></body></html>
+                `);
+                printWindow.document.close();
+                updateStatus('saved', '已開啟列印視窗');
+
         }
     </script>
 </body>
